@@ -1,4 +1,6 @@
+import { Buffer } from "node:buffer";
 import { env } from "node:process";
+import { isBufferId, isDraftPlatform, type DraftPlatform } from "./drafts.ts";
 
 type BufferOrganization = {
   id: string;
@@ -75,4 +77,141 @@ export async function listBufferChannels() {
       return { organization, channels };
     }),
   );
+}
+
+export const bufferPostFields = "id status dueAt sentAt externalLink error { message }";
+
+export type BufferPost = {
+  id: string;
+  status: string;
+  dueAt: string | null;
+  sentAt: string | null;
+  externalLink: string | null;
+  error: { message: string } | null;
+};
+
+export async function createBufferPost(input: Record<string, unknown>) {
+  const result = await bufferQuery<{ createPost: { post?: BufferPost; message?: string } }>(
+    `mutation CreatePost($input: CreatePostInput!) {
+      createPost(input: $input) {
+        ... on PostActionSuccess { post { ${bufferPostFields} } }
+        ... on MutationError { message }
+      }
+    }`,
+    { input },
+  );
+  if (!result.createPost.post) {
+    throw new Error(result.createPost.message ?? "Buffer did not return a post.");
+  }
+  return result.createPost.post;
+}
+
+export async function createBufferDraft(
+  service: DraftPlatform,
+  channelId: string,
+  assetId: string,
+  caption: string,
+) {
+  const post = await createBufferPost({
+    channelId,
+    assets: [{ video: { id: assetId } }],
+    schedulingType: "automatic",
+    mode: "addToQueue",
+    saveToDraft: true,
+    text: caption,
+    metadata: service === "instagram"
+      ? { instagram: { type: "reel", shouldShareToFeed: true } }
+      : { tiktok: {} },
+  });
+  if (post.status !== "draft") throw new Error("Buffer did not confirm the draft.");
+  return post;
+}
+
+export async function uploadBufferVideo(
+  body: Blob | ReadableStream<Uint8Array>,
+  { filename, size, organizationId }: { filename: string; size: number; organizationId: string },
+) {
+  const encode = (value: string) => Buffer.from(value).toString("base64");
+  const options: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/offset+octet-stream",
+      "Content-Length": String(size),
+      "Tus-Resumable": "1.0.0",
+      "Upload-Length": String(size),
+      "Upload-Metadata": `filename ${encode(filename)},organizationId ${encode(organizationId)}`,
+    },
+    body,
+    duplex: "half",
+    signal: AbortSignal.timeout(180_000),
+  };
+  const upload = await bufferRequest<{ id: string; status: string }>(
+    "https://uploads.buffer.com/uploads",
+    options,
+  );
+  if (upload.status !== "ready" || !isBufferId(upload.id)) {
+    throw new Error("Buffer did not return a ready video asset.");
+  }
+  return { assetId: upload.id, status: upload.status };
+}
+
+type BufferVideoPost = BufferPost & {
+  text: string;
+  createdAt: string;
+  allowedActions: string[];
+  channel: Pick<BufferChannel, "name" | "service">;
+  schedulingType: string | null;
+  assets: { type: string; status?: string }[];
+};
+
+const videoPostFields = `
+  ${bufferPostFields}
+  text createdAt allowedActions schedulingType
+  channel { name service }
+  assets { type ... on VideoAsset { status } }
+`;
+
+export async function listBufferVideoPosts(organizationId: string, channelIds: string[]) {
+  const input = {
+    organizationId,
+    filter: { channelIds, status: ["draft", "scheduled"] },
+    sort: [{ field: "createdAt", direction: "desc" }],
+  };
+  const { posts } = await bufferQuery<{ posts: { edges: { node: BufferVideoPost }[] } }>(
+    `query DashboardVideoPosts($input: PostsInput!) {
+      posts(first: 20, input: $input) { edges { node { ${videoPostFields} } } }
+    }`,
+    { input },
+  );
+  return posts.edges
+    .map(({ node }) => node)
+    .filter((post) => post.assets.some(({ type }) => type === "video"));
+}
+
+export async function getBufferVideoPost(id: string) {
+  const { post } = await bufferQuery<{ post: BufferVideoPost }>(
+    `query DashboardVideoPost($input: PostInput!) {
+      post(input: $input) { ${videoPostFields} }
+    }`,
+    { input: { id } },
+  );
+  return post;
+}
+
+export function canScheduleBufferDraft(post: BufferVideoPost) {
+  return post.status === "draft"
+    && isDraftPlatform(post.channel.service)
+    && post.schedulingType === "automatic"
+    && post.allowedActions.includes("updatePostSchedule")
+    && post.assets.some(({ type, status }) => type === "video" && status === "ready");
+}
+
+export async function scheduleBufferDraft(id: string, dueAt: string) {
+  const { editPost } = await bufferQuery<{ editPost: { post?: BufferPost } }>(
+    `mutation ScheduleExistingDraft($input: EditPostInput!) {
+      editPost(input: $input) { ... on PostActionSuccess { post { ${bufferPostFields} } } }
+    }`,
+    { input: { id, dueAt, mode: "customScheduled", saveToDraft: false } },
+  );
+  return editPost.post;
 }

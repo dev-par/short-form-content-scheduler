@@ -1,6 +1,10 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { listBufferChannels } from "@/lib/buffer";
+import { isDraftPlatform, type DraftOrganization } from "@/lib/drafts";
+import { DraftComposer } from "./draft-composer";
+import { RecentPosts } from "./recent-posts";
+import { StudioHeader } from "./studio-header";
 
 const platforms: Record<string, { label: string; mark: string }> = {
   youtube: { label: "YouTube Shorts", mark: "YT" },
@@ -11,12 +15,7 @@ const platforms: Record<string, { label: string; mark: string }> = {
 export default function Home() {
   return (
     <main className="studio">
-      <header className="studio-header">
-        <span className="wordmark">Mikeypar Studio</span>
-        <a className="manage-link" href="https://publish.buffer.com/settings/channels">
-          Manage in Buffer <span aria-hidden="true">↗</span>
-        </a>
-      </header>
+      <StudioHeader view="composer" />
       <div className="page-heading">
         <h1>Publishing channels</h1>
       </div>
@@ -33,8 +32,26 @@ async function PublishingChannels() {
   const groups = configured ? await listBufferChannels().catch(() => null) : null;
   const channelCount = groups?.reduce((total, group) => total + group.channels.length, 0) ?? 0;
 
+  const draftOrganizations: DraftOrganization[] = (groups ?? []).flatMap(({ organization, channels }) => {
+    const eligible = channels.flatMap(({ id, name, service }) =>
+      isDraftPlatform(service) ? [{ id, name, service }] : [],
+    );
+    return eligible.length ? [{ ...organization, channels: eligible }] : [];
+  });
+
   return (
     <>
+      {draftOrganizations.length > 0 && (
+        <>
+          <DraftComposer organizations={draftOrganizations} />
+          <Suspense fallback={<p className="notice" role="status">Loading drafts and scheduled posts…</p>}>
+            <RecentPosts organizations={draftOrganizations} />
+          </Suspense>
+        </>
+      )}
+      {groups && channelCount > 0 && !draftOrganizations.length && (
+        <p className="notice">Connect Instagram or TikTok in Buffer to create video drafts.</p>
+      )}
       {channelCount > 0 && (
         <p className="channel-summary">{channelCount} {channelCount === 1 ? "account" : "accounts"}</p>
       )}

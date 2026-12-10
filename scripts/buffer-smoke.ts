@@ -1,17 +1,15 @@
 import { openAsBlob } from 'node:fs';
 import { basename } from 'node:path';
-import { bufferQuery, bufferRequest, listBufferChannels } from '../src/lib/buffer.ts';
-
-type BufferPost = {
-  id: string;
-  status: string;
-  dueAt: string | null;
-  sentAt: string | null;
-  externalLink: string | null;
-  error: { message: string } | null;
-};
-
-type BufferAsset = { id: string; status: string };
+import {
+  bufferPostFields,
+  bufferQuery,
+  createBufferDraft,
+  createBufferPost,
+  listBufferChannels,
+  uploadBufferVideo,
+  type BufferPost,
+} from '../src/lib/buffer.ts';
+import { isBufferId, isDraftPlatform, MAX_VIDEO_BYTES } from '../src/lib/drafts.ts';
 
 const [action, ...args] = process.argv.slice(2);
 const usage = [
@@ -23,23 +21,10 @@ const usage = [
 ].join('\n');
 
 const key = process.env.BUFFER_API_KEY;
-const postFields = 'id status dueAt sentAt externalLink error { message }';
 
 function requireId(id: string | undefined) {
-  if (!id || !/^[a-f0-9]{24}$/i.test(id)) throw new Error('Expected a 24-character Buffer ID.');
+  if (!isBufferId(id)) throw new Error('Expected a 24-character Buffer ID.');
   return id;
-}
-
-async function createPost(input: Record<string, unknown>) {
-  const result = await bufferQuery<{ createPost: { post?: BufferPost; message?: string } }>(`
-    mutation CreatePost($input: CreatePostInput!) {
-      createPost(input: $input) {
-        ... on PostActionSuccess { post { ${postFields} } }
-        ... on MutationError { message }
-      }
-    }`, { input });
-  if (!result.createPost.post) throw new Error(result.createPost.message ?? 'Buffer did not return a post.');
-  return result.createPost.post;
 }
 
 async function run() {
@@ -52,22 +37,9 @@ async function run() {
       const organizationId = requireId(args[0]);
       const path = args[1] ?? '';
       if (!/\.mp4$/i.test(path)) throw new Error('Choose an MP4 for the smoke test.');
-      const file = await openAsBlob(path, { type: 'application/offset+octet-stream' });
-      if (!file.size || file.size > 100_000_000) throw new Error('Choose a nonempty MP4 under 100 MB for this one-request test.');
-      const encode = (value: string) => Buffer.from(value).toString('base64');
-      const upload = await bufferRequest<BufferAsset>('https://uploads.buffer.com/uploads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': file.type,
-          'Tus-Resumable': '1.0.0',
-          'Upload-Length': String(file.size),
-          'Upload-Metadata': `filename ${encode(basename(path))},organizationId ${encode(organizationId)}`,
-        },
-        body: file,
-        signal: AbortSignal.timeout(180_000),
-      });
-      if (upload.status !== 'ready') throw new Error(`Buffer asset ${upload.id} has status ${upload.status}.`);
-      return { assetId: upload.id, status: upload.status };
+      const file = await openAsBlob(path);
+      if (!file.size || file.size > MAX_VIDEO_BYTES) throw new Error('Choose a nonempty MP4 of 100 MB or less.');
+      return await uploadBufferVideo(file, { filename: basename(path), size: file.size, organizationId });
     }
     case 'schedule': {
       const channelId = requireId(args[0]);
@@ -88,31 +60,21 @@ async function run() {
           youtube: { categoryId: '22', title, type: 'short', privacy: 'unlisted', notifySubscribers: false },
         },
       };
-      return await createPost(input);
+      return await createBufferPost(input);
     }
     case 'draft': {
       const [service, channel, asset, caption = ''] = args;
-      if (service !== 'instagram' && service !== 'tiktok') {
+      if (!isDraftPlatform(service)) {
         throw new Error('Choose instagram or tiktok for this draft test.');
       }
 
       const channelId = requireId(channel);
       const assetId = requireId(asset);
-      return await createPost({
-        channelId,
-        assets: [{ video: { id: assetId } }],
-        schedulingType: 'automatic',
-        mode: 'addToQueue',
-        saveToDraft: true,
-        text: caption,
-        metadata: service === 'instagram'
-          ? { instagram: { type: 'reel', shouldShareToFeed: true } }
-          : { tiktok: {} },
-      });
+      return await createBufferDraft(service, channelId, assetId, caption);
     }
     case 'status': {
       const input = { id: requireId(args[0]) };
-      const { post } = await bufferQuery<{ post: BufferPost }>(`query Status($input: PostInput!) { post(input: $input) { ${postFields} } }`, { input });
+      const { post } = await bufferQuery<{ post: BufferPost }>(`query Status($input: PostInput!) { post(input: $input) { ${bufferPostFields} } }`, { input });
       return post;
     }
     default:
