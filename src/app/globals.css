@@ -1,0 +1,104 @@
+:root {
+  color-scheme: light;
+  --paper: #f0effa;
+  --surface: #fbfaff;
+  --ink: #1e1936;
+  --muted: #5e5574;
+  --line: #d9d2eb;
+  --accent: #583f99;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.studio {
+  width: min(100% - 2rem, 52rem);
+  margin-inline: auto;
+  padding-bottom: 4rem;
+}
+
+.studio-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .75rem 1.25rem;
+  padding-block: 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.wordmark { font-weight: 750; letter-spacing: -.025em; }
+
+.manage-link {
+  color: var(--accent);
+  font-size: .875rem;
+  font-weight: 650;
+  text-underline-offset: .2em;
+}
+
+.manage-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+.page-heading { margin: clamp(2.5rem, 7vw, 5rem) 0 1.5rem; }
+
+h1 {
+  margin: 0;
+  max-width: 12ch;
+  font-size: clamp(2.35rem, 7vw, 4.75rem);
+  font-weight: 780;
+  line-height: .99;
+  letter-spacing: -.065em;
+}
+
+.channel-summary { margin: 0 0 .75rem; color: var(--muted); }
+
+.channel-group + .channel-group { margin-top: 1.5rem; }
+.channel-group h2 { font-size: 1rem; }
+
+.channel-list {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  list-style: none;
+  background: var(--surface);
+}
+
+.channel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .9rem;
+  padding: .8rem clamp(.8rem, 3vw, 1.4rem);
+}
+
+.channel + .channel { border-top: 1px solid var(--line); }
+
+.platform-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  aspect-ratio: 9 / 16;
+  border-radius: .45rem;
+  background: var(--ink);
+  color: var(--surface);
+  font: 700 .66rem ui-monospace, monospace;
+  letter-spacing: .04em;
+}
+
+.channel-label { display: grid; gap: .15rem; overflow-wrap: anywhere; }
+.channel-label span, .channel-provider { color: var(--muted); font-size: .875rem; }
+
+.notice {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--surface);
+}
