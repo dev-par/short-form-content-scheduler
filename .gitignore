@@ -49,3 +49,6 @@ next-env.d.ts
 
 # Local video files used for publishing tests
 /test-media/
+
+# YouTube sign-in and upload log
+/.youtube/

@@ -8,7 +8,9 @@
     "start": "next start --hostname 127.0.0.1",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
-    "buffer:smoke": "node --env-file=.env.local scripts/buffer-smoke.ts"
+    "buffer:smoke": "node --env-file=.env.local scripts/buffer-smoke.ts",
+    "youtube": "node --env-file=.env.local scripts/youtube.ts",
+    "test": "node --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "next": "16.5.1",
