@@ -1,7 +1,6 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { listBufferChannels } from "@/lib/buffer";
-import { isDraftPlatform, type DraftOrganization } from "@/lib/drafts";
+import { getDraftOrganizations, listBufferChannels } from "@/lib/buffer";
 import { DraftComposer } from "./draft-composer";
 import { RecentPosts } from "./recent-posts";
 import { StudioHeader } from "./studio-header";
@@ -32,12 +31,7 @@ async function PublishingChannels() {
   const groups = configured ? await listBufferChannels().catch(() => null) : null;
   const channelCount = groups?.reduce((total, group) => total + group.channels.length, 0) ?? 0;
 
-  const draftOrganizations: DraftOrganization[] = (groups ?? []).flatMap(({ organization, channels }) => {
-    const eligible = channels.flatMap(({ id, name, service }) =>
-      isDraftPlatform(service) ? [{ id, name, service }] : [],
-    );
-    return eligible.length ? [{ ...organization, channels: eligible }] : [];
-  });
+  const draftOrganizations = getDraftOrganizations(groups ?? []);
 
   return (
     <>
@@ -50,7 +44,7 @@ async function PublishingChannels() {
         </>
       )}
       {groups && channelCount > 0 && !draftOrganizations.length && (
-        <p className="notice">Connect Instagram or TikTok in Buffer to create video drafts.</p>
+        <p className="notice">Connect Instagram, TikTok, or YouTube in Buffer to create video drafts.</p>
       )}
       {channelCount > 0 && (
         <p className="channel-summary">{channelCount} {channelCount === 1 ? "account" : "accounts"}</p>

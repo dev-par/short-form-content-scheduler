@@ -9,7 +9,7 @@ import {
   uploadBufferVideo,
   type BufferPost,
 } from '../src/lib/buffer.ts';
-import { isBufferId, isDraftPlatform, MAX_VIDEO_BYTES } from '../src/lib/drafts.ts';
+import { isBufferId, MAX_VIDEO_BYTES } from '../src/lib/drafts.ts';
 
 const [action, ...args] = process.argv.slice(2);
 const usage = [
@@ -64,7 +64,7 @@ async function run() {
     }
     case 'draft': {
       const [service, channel, asset, caption = ''] = args;
-      if (!isDraftPlatform(service)) {
+      if (service !== "instagram" && service !== "tiktok") {
         throw new Error('Choose instagram or tiktok for this draft test.');
       }
 

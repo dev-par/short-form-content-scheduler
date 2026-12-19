@@ -1,16 +1,22 @@
 "use client";
 
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   draftPlatforms,
+  isYouTubeVisibility,
   MAX_CAPTION_LENGTH,
   MAX_VIDEO_BYTES,
+  MAX_YOUTUBE_TITLE_LENGTH,
+  youtubeVisibilities,
   type DraftOrganization,
   type DraftResult,
+  type YouTubeVisibility,
 } from "@/lib/drafts";
 
 type VideoSelection = { file: File; preview: string };
+type Thumbnail = { source: string; width: number; height: number };
 type UploadedAsset = { assetId: string; organizationId: string };
 type UploadResponse = { assetId?: string; error?: string };
 type DraftResponse = { results?: DraftResult[]; error?: string };
@@ -19,10 +25,13 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
   const router = useRouter();
   const [organizationId, setOrganizationId] = useState(organizations[0].id);
   const [video, setVideo] = useState<VideoSelection | null>(null);
+  const [thumbnail, setThumbnail] = useState<Thumbnail | null>(null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null);
   const [asset, setAsset] = useState<UploadedAsset | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [caption, setCaption] = useState("");
+  const [youtubeTitle, setYouTubeTitle] = useState("");
+  const [youtubePrivacy, setYouTubePrivacy] = useState<YouTubeVisibility>("public");
   const [phase, setPhase] = useState<"uploading" | "saving" | null>(null);
   const [error, setError] = useState("");
   const [results, setResults] = useState<DraftResult[] | null>(null);
@@ -30,6 +39,10 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
   const submitting = useRef(false);
 
   const organization = organizations.find(({ id }) => id === organizationId) ?? organizations[0];
+  const youtubeSelected = organization.channels.some(({ id, service }) =>
+    service === "youtube" && selectedIds.includes(id),
+  );
+  const needsYouTubeTitle = youtubeSelected && !youtubeTitle.trim();
   const preview = video?.preview;
   useEffect(() => {
     if (preview) return () => URL.revokeObjectURL(preview);
@@ -37,6 +50,7 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
 
   function selectFile(file: File | undefined) {
     setDimensions(null);
+    setThumbnail(null);
     setAsset(null);
     setVideo(null);
     setError("");
@@ -54,12 +68,14 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
     if (fileInput.current) fileInput.current.value = "";
     setSelectedIds([]);
     setCaption("");
+    setYouTubeTitle("");
+    setYouTubePrivacy("public");
     setResults(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!video || !selectedIds.length || results || submitting.current) return;
+    if (!video || !selectedIds.length || needsYouTubeTitle || results || submitting.current) return;
 
     submitting.current = true;
     setError("");
@@ -90,7 +106,13 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
         const response = await fetch("/api/drafts", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ organizationId: organization.id, assetId, channelIds: selectedIds, caption }),
+          body: JSON.stringify({
+            organizationId: organization.id,
+            assetId,
+            channelIds: selectedIds,
+            caption,
+            ...(youtubeSelected && { youtubeTitle, youtubePrivacy }),
+          }),
         });
         const data = (await response.json()) as DraftResponse;
         if (!response.ok && typeof data.error === "string") {
@@ -122,21 +144,31 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
         <fieldset disabled={Boolean(phase || results)} className="composer-fields" aria-label="Draft details">
           <div className="composer-media">
             <label className="field-label" htmlFor="draft-video">Video</label>
-            <div className="video-preview">
-              {video ? (
-                <video
-                  key={video.preview}
-                  src={video.preview}
-                  aria-label="Draft video preview"
-                  controls
-                  playsInline
-                  preload="metadata"
-                  onLoadedMetadata={({ currentTarget }) => setDimensions({
-                    width: currentTarget.videoWidth,
-                    height: currentTarget.videoHeight,
-                  })}
-                />
-              ) : <span>9:16</span>}
+            <div className="video-previews">
+              <div className="video-preview">
+                {video ? (
+                  <video
+                    key={video.preview}
+                    src={video.preview}
+                    aria-label="Draft video preview"
+                    controls
+                    playsInline
+                    preload="auto"
+                    onLoadedMetadata={({ currentTarget }) => setDimensions({
+                      width: currentTarget.videoWidth,
+                      height: currentTarget.videoHeight,
+                    })}
+                    onLoadedData={({ currentTarget }) => setThumbnail(previewThumbnail(currentTarget))}
+                  />
+                ) : <span>9:16</span>}
+              </div>
+              {thumbnail && (
+                <figure className="composer-thumbnail">
+                  <Image src={thumbnail.source} alt="First frame of the selected video" width={thumbnail.width}
+                    height={thumbnail.height} unoptimized />
+                  <figcaption className="field-hint">First-frame preview</figcaption>
+                </figure>
+              )}
             </div>
             <input
               ref={fileInput}
@@ -180,6 +212,25 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
                 </label>
               ))}
             </fieldset>
+            {youtubeSelected && (
+              <>
+                <label className="draft-field">
+                  <span className="field-label">YouTube title</span>
+                  <input type="text" required value={youtubeTitle} maxLength={MAX_YOUTUBE_TITLE_LENGTH}
+                    onChange={({ currentTarget }) => setYouTubeTitle(currentTarget.value)} />
+                </label>
+                <label className="draft-field">
+                  <span className="field-label">YouTube visibility when published</span>
+                  <select value={youtubePrivacy} onChange={({ currentTarget }) => {
+                    if (isYouTubeVisibility(currentTarget.value)) setYouTubePrivacy(currentTarget.value);
+                  }}>
+                    {youtubeVisibilities.map((visibility) => <option key={visibility} value={visibility}>
+                      {visibility[0].toUpperCase() + visibility.slice(1)}
+                    </option>)}
+                  </select>
+                </label>
+              </>
+            )}
             <label className="draft-field">
               <span className="field-label">Caption <span className="field-hint">(optional)</span></span>
               <textarea value={caption} maxLength={MAX_CAPTION_LENGTH} rows={4}
@@ -211,9 +262,23 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
         <div className="composer-actions">
           {results
             ? <button type="button" onClick={reset}>Start a new draft</button>
-            : <button type="submit" disabled={!video || !selectedIds.length || Boolean(phase)}>Save drafts</button>}
+            : <button type="submit" disabled={!video || !selectedIds.length || needsYouTubeTitle || Boolean(phase)}>Save drafts</button>}
         </div>
       </form>
     </section>
   );
+}
+
+function previewThumbnail(video: HTMLVideoElement): Thumbnail | null {
+  const { videoWidth, videoHeight } = video;
+  if (!videoWidth || !videoHeight) return null;
+  const scale = Math.min(1, 480 / Math.max(videoWidth, videoHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(videoHeight * scale));
+
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return { source: canvas.toDataURL("image/jpeg", 0.85), width: canvas.width, height: canvas.height };
 }

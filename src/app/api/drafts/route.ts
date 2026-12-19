@@ -2,7 +2,10 @@ import { createBufferDraft, listBufferChannels } from "@/lib/buffer";
 import {
   isBufferId,
   isDraftPlatform,
+  isYouTubeVisibility,
   MAX_CAPTION_LENGTH,
+  MAX_YOUTUBE_TITLE_LENGTH,
+  type YouTubeDraftDetails,
   type DraftResult,
 } from "@/lib/drafts";
 import { isLocalBrowserRequest } from "@/lib/local-request";
@@ -17,7 +20,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Choose a video and at least one destination." }, { status: 400 });
   }
 
-  const { organizationId, assetId, channelIds, caption } = input as Record<string, unknown>;
+  const { organizationId, assetId, channelIds, caption, youtubeTitle, youtubePrivacy } = input as Record<string, unknown>;
   if (!isBufferId(organizationId) || !isBufferId(assetId)
     || !Array.isArray(channelIds) || !channelIds.length || !channelIds.every(isBufferId)
     || typeof caption !== "string" || caption.length > MAX_CAPTION_LENGTH) {
@@ -38,9 +41,18 @@ export async function POST(request: Request) {
     return Response.json({ error: "Some destinations are unavailable. Refresh the page and try again." }, { status: 400 });
   }
 
+  let youtube: YouTubeDraftDetails | undefined;
+  if (destinations.some(({ service }) => service === "youtube")) {
+    const title = typeof youtubeTitle === "string" ? youtubeTitle.trim() : "";
+    if (!title || title.length > MAX_YOUTUBE_TITLE_LENGTH || !isYouTubeVisibility(youtubePrivacy)) {
+      return Response.json({ error: "Enter a YouTube title of up to 100 characters and choose a visibility." }, { status: 400 });
+    }
+    youtube = { title, privacy: youtubePrivacy };
+  }
+
   const results = await Promise.all(destinations.map(async ({ id, service }): Promise<DraftResult> => {
     try {
-      const post = await createBufferDraft(service, id, assetId, caption);
+      const post = await createBufferDraft(service, id, assetId, caption, youtube);
       return { channelId: id, status: "saved", postId: post.id };
     } catch {
       return { channelId: id, status: "unverified" };
