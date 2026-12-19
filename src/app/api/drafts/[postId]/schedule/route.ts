@@ -2,7 +2,7 @@ import { canScheduleBufferDraft, getBufferVideoPost, scheduleBufferDraft, type B
 import { isBufferId, isDraftPlatform } from "@/lib/drafts";
 import { isLocalBrowserRequest } from "@/lib/local-request";
 
-const scheduling = new Set<string>();
+import { activeDraftMutations } from "../../post-mutations";
 
 export async function POST(
   request: Request,
@@ -25,11 +25,11 @@ export async function POST(
   if (!Number.isFinite(requestedTime) || requestedTime <= Date.now()) {
     return Response.json({ error: "Choose a publish time in the future." }, { status: 400 });
   }
-  if (scheduling.has(postId)) {
-    return Response.json({ error: "This draft is already being scheduled. Check its status in Buffer." }, { status: 409 });
+  if (activeDraftMutations.has(postId)) {
+    return Response.json({ error: "This draft is already being updated. Check its status in Buffer." }, { status: 409 });
   }
 
-  scheduling.add(postId);
+  activeDraftMutations.add(postId);
   try {
     const post = await getBufferVideoPost(postId);
     if (isDraftPlatform(post.channel.service) && post.schedulingType === "automatic"
@@ -56,7 +56,7 @@ export async function POST(
   } catch {
     return schedulingUnconfirmed();
   } finally {
-    scheduling.delete(postId);
+    activeDraftMutations.delete(postId);
   }
 }
 

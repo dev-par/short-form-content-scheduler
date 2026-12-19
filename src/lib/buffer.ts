@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { env } from "node:process";
-import { isBufferId, isDraftPlatform, type DraftPlatform } from "./drafts.ts";
+import { isBufferId, isDraftPlatform, type DraftOrganization, type DraftPlatform, type YouTubeDraftDetails } from "./drafts.ts";
 
 type BufferOrganization = {
   id: string;
@@ -79,6 +79,17 @@ export async function listBufferChannels() {
   );
 }
 
+export function getDraftOrganizations(
+  groups: Awaited<ReturnType<typeof listBufferChannels>>,
+): DraftOrganization[] {
+  return groups.flatMap(({ organization, channels }) => {
+    const eligible = channels.flatMap(({ id, name, service }) =>
+      isDraftPlatform(service) ? [{ id, name, service }] : [],
+    );
+    return eligible.length ? [{ ...organization, channels: eligible }] : [];
+  });
+}
+
 export const bufferPostFields = "id status dueAt sentAt externalLink error { message }";
 
 export type BufferPost = {
@@ -111,7 +122,22 @@ export async function createBufferDraft(
   channelId: string,
   assetId: string,
   caption: string,
+  youtube?: YouTubeDraftDetails,
 ) {
+  let metadata: Record<string, unknown>;
+  switch (service) {
+    case "youtube":
+      if (!youtube) throw new Error("YouTube draft details are required.");
+      metadata = { youtube: { ...youtube, type: "short", categoryId: "22" } };
+      break;
+    case "instagram":
+      metadata = { instagram: { type: "reel", shouldShareToFeed: true } };
+      break;
+    case "tiktok":
+      metadata = { tiktok: {} };
+      break;
+  }
+
   const post = await createBufferPost({
     channelId,
     assets: [{ video: { id: assetId } }],
@@ -119,9 +145,7 @@ export async function createBufferDraft(
     mode: "addToQueue",
     saveToDraft: true,
     text: caption,
-    metadata: service === "instagram"
-      ? { instagram: { type: "reel", shouldShareToFeed: true } }
-      : { tiktok: {} },
+    metadata,
   });
   if (post.status !== "draft") throw new Error("Buffer did not confirm the draft.");
   return post;
@@ -161,20 +185,26 @@ type BufferVideoPost = BufferPost & {
   allowedActions: string[];
   channel: Pick<BufferChannel, "name" | "service">;
   schedulingType: string | null;
-  assets: { type: string; status?: string }[];
+  metadata: { title?: string | null; privacy?: string | null } | null;
+  assets: { id: string | null; type: string; status?: string }[];
 };
 
 const videoPostFields = `
   ${bufferPostFields}
   text createdAt allowedActions schedulingType
   channel { name service }
-  assets { type ... on VideoAsset { status } }
+  metadata { ... on YoutubePostMetadata { title privacy } }
+  assets { id type ... on VideoAsset { status } }
 `;
 
-export async function listBufferVideoPosts(organizationId: string, channelIds: string[]) {
+export async function listBufferVideoPosts(
+  organizationId: string,
+  channelIds: string[],
+  statuses: ("draft" | "scheduled")[] = ["draft", "scheduled"],
+) {
   const input = {
     organizationId,
-    filter: { channelIds, status: ["draft", "scheduled"] },
+    filter: { channelIds, status: statuses },
     sort: [{ field: "createdAt", direction: "desc" }],
   };
   const { posts } = await bufferQuery<{ posts: { edges: { node: BufferVideoPost }[] } }>(
@@ -214,4 +244,39 @@ export async function scheduleBufferDraft(id: string, dueAt: string) {
     { input: { id, dueAt, mode: "customScheduled", saveToDraft: false } },
   );
   return editPost.post;
+}
+
+export function canDeleteBufferDraft(post: BufferVideoPost) {
+  return post.status === "draft"
+    && isDraftPlatform(post.channel.service)
+    && post.allowedActions.includes("deletePost")
+    && post.assets.some(({ type }) => type === "video");
+}
+
+export async function deleteBufferDraft(id: string) {
+  const { deletePost } = await bufferQuery<{ deletePost: { id?: string } }>(
+    `mutation DeleteExistingDraft($input: DeletePostInput!) {
+      deletePost(input: $input) { ... on DeletePostSuccess { id } }
+    }`,
+    { input: { id } },
+  );
+  return deletePost.id === id;
+}
+
+export async function getBufferThumbnails(organizationId: string, ids: string[]) {
+  if (ids.length === 0) return new Map<string, string>();
+
+  type Thumbnail = { id: string; status: string; thumbnail?: string };
+  const { assets } = await bufferQuery<{ assets: { edges: { node: Thumbnail }[] } }>(
+    `query DashboardThumbnails($input: AssetsInput!) {
+      assets(input: $input) {
+        edges { node { id status ... on VideoAsset { thumbnail } } }
+      }
+    }`,
+    { input: { organizationId, ids } },
+  );
+
+  return new Map(assets.edges.flatMap(({ node }) =>
+    node.status === "ready" && node.thumbnail?.startsWith("https://") ? [[node.id, node.thumbnail]] : [],
+  ));
 }
