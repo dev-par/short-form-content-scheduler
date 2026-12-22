@@ -38,7 +38,7 @@ async function run() {
       const path = args[1] ?? '';
       if (!/\.mp4$/i.test(path)) throw new Error('Choose an MP4 for the smoke test.');
       const file = await openAsBlob(path);
-      if (!file.size || file.size > MAX_VIDEO_BYTES) throw new Error('Choose a nonempty MP4 of 100 MB or less.');
+      if (!file.size || file.size > MAX_VIDEO_BYTES) throw new Error('Choose a nonempty MP4 of 300 MB or less.');
       return await uploadBufferVideo(file, { filename: basename(path), size: file.size, organizationId });
     }
     case 'schedule': {

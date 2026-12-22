@@ -1,4 +1,4 @@
-export const MAX_VIDEO_BYTES = 100_000_000;
+export const MAX_VIDEO_BYTES = 300_000_000;
 export const MAX_CAPTION_LENGTH = 2200;
 export const MAX_YOUTUBE_TITLE_LENGTH = 100;
 export const youtubeVisibilities = ["public", "unlisted", "private"] as const;

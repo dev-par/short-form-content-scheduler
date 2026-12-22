@@ -167,7 +167,7 @@ export async function uploadBufferVideo(
     },
     body,
     duplex: "half",
-    signal: AbortSignal.timeout(180_000),
+    signal: AbortSignal.timeout(600_000),
   };
   const upload = await bufferRequest<{ id: string; status: string }>(
     "https://uploads.buffer.com/uploads",

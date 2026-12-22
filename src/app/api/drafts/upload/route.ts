@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Choose an MP4 for a connected Buffer organization." }, { status: 400 });
   }
   if (!request.body || !Number.isSafeInteger(size) || size < 1 || size > MAX_VIDEO_BYTES) {
-    return Response.json({ error: "Choose a nonempty MP4 of 100 MB or less." }, { status: 413 });
+    return Response.json({ error: "Choose a nonempty MP4 of 300 MB or less." }, { status: 413 });
   }
 
   try {
