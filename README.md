@@ -13,7 +13,7 @@ npm run dev
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The app listens on localhost and loads the channel list on the server. Add owner authentication before exposing the dashboard beyond localhost.
 
-Choose an MP4 of up to 100 MB, select destinations, and save drafts. Add a title and choose visibility when YouTube is selected. The app uploads the video once to Buffer and reports a result for each destination. Review saved drafts below the composer. Choose a future local time to schedule an existing draft through Buffer.
+Choose an MP4 of up to 300 MB, select destinations, and save drafts. Add a title and choose visibility when YouTube is selected. The app uploads the video once to Buffer and reports a result for each destination. Review saved drafts below the composer. Choose a future local time to schedule an existing draft through Buffer.
 
 Open **Calendar** to see scheduled and published posts across connected channels by local week.
 

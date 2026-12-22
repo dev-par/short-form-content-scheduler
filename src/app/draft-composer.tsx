@@ -56,7 +56,7 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
     setError("");
     if (!file) return;
     if (!/\.mp4$/i.test(file.name) || !file.size || file.size > MAX_VIDEO_BYTES) {
-      setError("Choose a nonempty MP4 of 100 MB or less.");
+      setError("Choose a nonempty MP4 of 300 MB or less.");
       if (fileInput.current) fileInput.current.value = "";
       return;
     }
@@ -180,7 +180,7 @@ export function DraftComposer({ organizations }: { organizations: DraftOrganizat
             <p className="field-hint" aria-live="polite">
               {dimensions
                 ? `${dimensions.width}×${dimensions.height}${showQualityWarning ? " · For best results, export at 1080×1920 (9:16)." : ""}`
-                : "MP4 · Up to 100 MB"}
+                : "MP4 · Up to 300 MB"}
             </p>
           </div>
           <div className="composer-details">
