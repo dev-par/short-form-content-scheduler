@@ -19,7 +19,7 @@ async function setup({ channel = YOUTUBE_CHANNEL_ID, faults = [] as Fault[], sec
   const file = join(dir, "video.mp4");
   await writeFile(file, Buffer.alloc(SIZE, 7));
   if (signedIn) await writeFile(join(dir, "token.json"), JSON.stringify({ refreshToken: "refresh-secret" }));
-  const server = { sessions: 0, videos: 0, received: 0, bytes: 0, metadata: null as null | { snippet: object; status: object }, tokenBody: null as null | URLSearchParams, scope: YOUTUBE_SCOPES.join(" "), expired: false, override: {} as object };
+  const server = { sessions: 0, videos: 0, received: 0, bytes: 0, metadata: null as null | { snippet: object; status: object }, tokenBody: null as null | URLSearchParams, scope: YOUTUBE_SCOPES.join(" "), expired: false, override: {} as object, pending: null as null | object, updates: [] as { id: string; status: Record<string, unknown> }[], staleReads: 0 };
   const json = (body: unknown, status = 200) => Response.json(body, { status });
 
   const fake = (async (input: string, init: RequestInit = {}) => {
@@ -29,8 +29,18 @@ async function setup({ channel = YOUTUBE_CHANNEL_ID, faults = [] as Fault[], sec
       return json({ access_token: "access-secret", expires_in: 3600, refresh_token: "refresh-secret", scope: server.scope });
     }
     if (url.includes("/channels?")) return json({ items: [{ id: channel, snippet: { title: "Some channel" } }] });
+    if (url.endsWith("/videos?part=status") && init.method === "PUT") {
+      const update = JSON.parse(String(init.body));
+      server.updates.push(update);
+      server.pending = update.status;
+      return json(update);
+    }
     if (url.includes("/videos?part=")) {
-      return json({ items: [{ id: "abcdefghijk", snippet: server.metadata?.snippet, status: { ...server.metadata?.status, ...server.override } }] });
+      if (server.pending && server.staleReads-- <= 0) {
+        server.override = server.pending;
+        server.pending = null;
+      }
+      return json({ items: [{ id: "abcdefghijk", snippet: { channelId: channel, ...server.metadata?.snippet }, status: { ...server.metadata?.status, ...server.override } }] });
     }
     if (url.includes("uploadType=resumable")) {
       server.sessions++;
@@ -202,5 +212,42 @@ test("signs in, ignores forged replies, and saves only the right channel", async
 
   const partial = await setup({ signedIn: false });
   partial.server.scope = YOUTUBE_SCOPES[0];
-  await assert.rejects(partial.youtube.signIn((url) => void visit(url)), /Both YouTube permissions/);
+  await assert.rejects(partial.youtube.signIn((url) => void visit(url)), /Every YouTube permission/);
+});
+
+test("moves a scheduled video and keeps its other settings", async () => {
+  const { youtube, server } = await setup();
+  const settings = { privacyStatus: "private", license: "youtube", embeddable: false, publicStatsViewable: true, selfDeclaredMadeForKids: false };
+  server.override = { ...settings, uploadStatus: "processed", publishAt: "2026-12-21T19:37:00Z" };
+  const { video, from } = await youtube.reschedule("abcdefghijk", "2026-12-23T20:17:00-05:00");
+  assert.equal(from, "2026-12-21T19:37:00Z");
+  assert.equal(video.status?.publishAt, "2026-12-24T01:17:00.000Z");
+  assert.deepEqual(server.updates, [{ id: "abcdefghijk", status: { ...settings, publishAt: "2026-12-24T01:17:00.000Z" } }]);
+});
+
+test("refuses to move videos that are public, unscheduled, due now, or on another channel", async () => {
+  const move = "2026-12-23T20:17:00-05:00";
+  for (const [status, reason] of [
+    [{ privacyStatus: "public" }, /Only a scheduled video/],
+    [{ privacyStatus: "private" }, /Only a scheduled video/],
+    [{ privacyStatus: "private", publishAt: "2026-12-19T15:59:00Z" }, /going public now/],
+  ] as const) {
+    const { youtube, server } = await setup();
+    server.override = status;
+    await assert.rejects(youtube.reschedule("abcdefghijk", move), reason);
+    assert.equal(server.updates.length, 0);
+  }
+  const { youtube, server } = await setup({ channel: "UCsomeoneelse" });
+  await assert.rejects(youtube.reschedule("abcdefghijk", move), /Wrong channel/);
+  await assert.rejects(youtube.reschedule("abcdefghijk", "2026-12-19T11:10:00-05:00"), /15 minutes/);
+  assert.equal(server.updates.length, 0);
+});
+
+test("waits for YouTube to show the new time, and reports when it never does", async () => {
+  const { youtube, server } = await setup();
+  server.override = { privacyStatus: "private", publishAt: "2026-12-21T19:37:00Z" };
+  server.staleReads = 2;
+  await youtube.reschedule("abcdefghijk", "2026-12-23T20:17:00-05:00");
+  server.staleReads = 100;
+  await assert.rejects(youtube.reschedule("abcdefghijk", "2026-12-24T20:17:00-05:00"), /still shows 2026-12-24T01:17:00.000Z/);
 });
