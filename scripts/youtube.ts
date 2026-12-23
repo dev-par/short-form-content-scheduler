@@ -9,6 +9,7 @@ const usage = `Upload Shorts to the Mikeypar YouTube channel.
   auth                 sign in (once)
   channel              show the signed-in channel
   status <video-id>    show a video's privacy and publish time
+  reschedule <video-id> --at <time>   move a video that hasn't gone public yet
   upload --file <video.mp4> --title <title> --caption-file <caption.txt>
          --at <time>   schedule it to go public, like 2026-12-21T14:37:00-05:00
          --privacy <private|unlisted|public>   instead of --at (default: private)
@@ -76,6 +77,12 @@ async function run() {
       const video = await youtube.getVideo(id ?? '');
       if (!video) throw new Error('YouTube has no video with that ID.');
       return describe(video);
+    }
+    case 'reschedule': {
+      if (!id || !values.at) throw new Error('reschedule needs a video ID and --at.');
+      if (values['dry-run']) throw new Error('reschedule has no dry run. Use status to see the current time.');
+      const { video, from } = await youtube.reschedule(id, values.at);
+      return [`Moved from ${formatEastern(from)}`, describe(video)].join('\n');
     }
     case 'upload': {
       const { file, title, 'caption-file': captionFile, at, privacy, force } = values;

@@ -12,6 +12,7 @@ export const YOUTUBE_CHANNEL_ID = "UC8tGVSxaCrKQSWiNTNqVP1A";
 export const YOUTUBE_SCOPES = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.force-ssl", // changing the time of a scheduled video
 ];
 export const MAX_SHORT_SECONDS = 180;
 const MIN_LEAD_MS = 15 * 60_000;
@@ -47,7 +48,18 @@ export type UploadRecord = {
 export type YouTubeVideo = {
   id: string;
   snippet?: { title?: string; description?: string; channelId?: string };
-  status?: { privacyStatus?: string; publishAt?: string; uploadStatus?: string; failureReason?: string; rejectionReason?: string };
+  status?: {
+    privacyStatus?: string;
+    publishAt?: string;
+    uploadStatus?: string;
+    failureReason?: string;
+    rejectionReason?: string;
+    license?: string;
+    embeddable?: boolean;
+    publicStatsViewable?: boolean;
+    selfDeclaredMadeForKids?: boolean;
+    containsSyntheticMedia?: boolean;
+  };
 };
 export type YouTubeDeps = {
   dir: string;
@@ -284,7 +296,7 @@ export function createYouTube(deps: YouTubeDeps) {
     });
     const granted = new Set((result.scope ?? "").split(" "));
     if (!YOUTUBE_SCOPES.every((scope) => granted.has(scope))) {
-      throw new YouTubeError("Both YouTube permissions are needed. Run auth again and tick every box.");
+      throw new YouTubeError("Every YouTube permission is needed. Run auth again and tick every box.");
     }
     if (!result.refresh_token) throw new YouTubeError("Google didn't return a lasting sign-in. Run auth again.");
     access = { token: result.access_token, expires: now() + result.expires_in * 1000 };
@@ -298,6 +310,52 @@ export function createYouTube(deps: YouTubeDeps) {
     if (!/^[\w-]{11}$/.test(id)) throw new YouTubeError("That isn't a YouTube video ID.");
     const { items = [] } = await get<{ items?: YouTubeVideo[] }>(`videos?part=snippet,status&id=${id}`);
     return items[0] ?? null;
+  }
+
+  /** Moves a video that is still waiting to go public. Anything already out, or never scheduled, is refused. */
+  async function reschedule(id: string, at: string) {
+    const publishAt = parsePublishTime(at, now());
+    await checkChannel();
+    const before = await getVideo(id);
+    if (!before) throw new YouTubeError("YouTube has no video with that ID.");
+    if (before.snippet?.channelId !== YOUTUBE_CHANNEL_ID) throw new YouTubeError("That video isn't on the Mikeypar channel.");
+    const { privacyStatus, publishAt: oldTime, license, embeddable, publicStatsViewable, selfDeclaredMadeForKids, containsSyntheticMedia } =
+      before.status ?? {};
+    if (privacyStatus !== "private" || !oldTime) {
+      throw new YouTubeError(`Only a scheduled video can be moved. This one is ${privacyStatus} and not scheduled.`);
+    }
+    if (Date.parse(oldTime) <= now()) throw new YouTubeError("That video is going public now, so it can't be moved.");
+
+    // YouTube resets any status setting left out of an update, so the current ones are sent back with the new time.
+    const response = await request(`${API_URL}/videos?part=status`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${await accessToken()}`, "Content-Type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({
+        id,
+        status: { privacyStatus, publishAt, license, embeddable, publicStatsViewable, selfDeclaredMadeForKids, containsSyntheticMedia },
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.status === 403) {
+      const error = await apiError(response);
+      throw new YouTubeError(`${error.message}\nIf this is about permissions, run: npm run youtube -- auth`);
+    }
+    if (!response.ok) throw await apiError(response);
+
+    // YouTube can show the old time for a few seconds after saving the new one.
+    for (let attempt = 0; ; attempt++) {
+      const video = await getVideo(id);
+      const saved = video?.status;
+      if (video && saved?.privacyStatus === "private" && saved.publishAt && Date.parse(saved.publishAt) === Date.parse(publishAt)) {
+        return { video, from: oldTime };
+      }
+      if (attempt === 5) {
+        throw new YouTubeError(
+          `YouTube accepted the change but still shows ${saved?.publishAt ?? "no time"} (${saved?.privacyStatus}). Run status in a minute to check it.`,
+        );
+      }
+      await wait(1000 * 2 ** attempt);
+    }
   }
 
   async function lock() {
@@ -497,5 +555,5 @@ export function createYouTube(deps: YouTubeDeps) {
     }
   }
 
-  return { signIn, checkChannel, getVideo, prepare, upload };
+  return { signIn, checkChannel, getVideo, reschedule, prepare, upload };
 }
